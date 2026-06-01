@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI购物助手 · 智囊团模式</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    background: #d8d3e8;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 20px;
+  }
+  .phone {
+    width: 390px;
+    height: 844px;
+    border-radius: 44px;
+    overflow: hidden;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+    border: 10px solid #0a0a0a;
+    background: #fff;
+    position: relative;
+    flex-shrink: 0;
+  }
+  .screen {
+    position: absolute;
+    inset: 0;
+    display: none;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    background: #fff;
+  }
+  .screen.active { display: block; }
+  .screen::-webkit-scrollbar { display: none; }
+  .screen img.bg {
+    width: 100%;
+    display: block;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  /* Reset button hidden by default — uncomment to show */
+  .reset-btn {
+    position: fixed;
+    top: 24px;
+    right: 24px;
+    background: #1a1a1a;
+    color: #fff;
+    border: none;
+    padding: 10px 18px;
+    border-radius: 22px;
+    font-size: 13px;
+    cursor: pointer;
+    z-index: 1000;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+    font-weight: 600;
+    opacity: 0.85;
+  }
+  .reset-btn:hover { opacity: 1; }
+
+  /* ============ Screen 1 input overlays ============ */
+  .s1-input-hit {
+    position: absolute;
+    left: 4%;
+    right: 18%;
+    bottom: 112px;
+    height: 46px;
+    z-index: 5;
+    cursor: text;
+    display: flex;
+    align-items: center;
+    padding: 0 18px 0 44px;
+    border-radius: 24px;
+  }
+  .s1-input-hit input {
+    width: 100%; height: 100%;
+    border: none; background: transparent; outline: none;
+    font-size: 14px; color: #2a2a2a;
+    font-family: inherit;
+    caret-color: #8a5cef;
+  }
+  .s1-input-cover {
+    position: absolute;
+    left: 12%;
+    right: 22%;
+    bottom: 117px;
+    height: 36px;
+    z-index: 4;
+    visibility: hidden;
+  }
+  .s1-input-cover.show { visibility: visible; }
+  .s1-newchat-hit {
+    position: absolute;
+    right: 0;
+    bottom: 96px;
+    width: 64px;
+    height: 64px;
+    z-index: 5;
+    cursor: pointer;
+  }
+
+  /* ============ Screen 2 mask ============ */
+  .s2-mask {
+    position: absolute;
+    left: 0; right: 0;
+    bottom: 0;
+    background: #fff;
+    z-index: 3;
+    transition: top 0.45s ease, opacity 0.3s;
+  }
+
+  /* ============ Screen 3 mask ============ */
+  .s3-mask {
+    position: absolute;
+    left: 0; right: 0;
+    bottom: 0;
+    background: #fff;
+    z-index: 3;
+    transition: top 0.5s ease;
+  }
+
+  .back-hit {
+    position: absolute;
+    top: 44px;
+    left: 0;
+    width: 56px;
+    height: 50px;
+    z-index: 10;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+
+<button class="reset-btn" onclick="resetDemo()">↻ 重置</button>
+
+<div class="phone">
+
+  <div class="screen active" id="screen1">
+    <img class="bg" id="bg1" src="s1.png" alt="">
+    <div class="s1-input-cover" id="inputCover"></div>
+    <div class="s1-input-hit">
+      <input id="userInput" type="text" placeholder="" autocomplete="off"
+             onfocus="showInputCover()"
+             onblur="if(!this.value)document.getElementById('inputCover').classList.remove('show')"
+             onkeydown="if(event.key==='Enter')startFlow()">
+    </div>
+    <div class="s1-newchat-hit" onclick="startFlow()"></div>
+  </div>
+
+  <div class="screen" id="screen2">
+    <img class="bg" id="bg2" src="s2.png" alt="">
+    <div class="back-hit" onclick="resetDemo()"></div>
+    <div class="s2-mask" id="s2mask" style="top: 21%;"></div>
+  </div>
+
+  <div class="screen" id="screen3">
+    <img class="bg" id="bg3" src="s3.png" alt="">
+    <div class="back-hit" onclick="resetDemo()"></div>
+    <div class="s3-mask" id="s3mask" style="top: 0;"></div>
+  </div>
+
+</div>
+
+<script>
+let timers = [];
+function clearTimers() { timers.forEach(t => clearTimeout(t)); timers = []; }
+
+function show(id) {
+  document.querySelectorAll('.screen').forEach(s => {
+    s.classList.remove('active');
+    s.scrollTop = 0;
+  });
+  document.getElementById(id).classList.add('active');
+}
+
+// Sample pill color from s1.png so the input cover can match exactly
+let pillColor = null;
+(function samplePillColor() {
+  const probe = new Image();
+  probe.crossOrigin = 'anonymous';
+  probe.onload = function() {
+    try {
+      const c = document.createElement('canvas');
+      c.width = probe.naturalWidth;
+      c.height = probe.naturalHeight;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(probe, 0, 0);
+      const candidates = [
+        [0.72, 0.880], [0.74, 0.882], [0.76, 0.884], [0.70, 0.886], [0.78, 0.878]
+      ];
+      let best = null, bestSum = -1;
+      for (const [rx, ry] of candidates) {
+        const d = ctx.getImageData(Math.floor(probe.naturalWidth * rx),
+                                   Math.floor(probe.naturalHeight * ry), 1, 1).data;
+        const sum = d[0] + d[1] + d[2];
+        if (sum > bestSum) { bestSum = sum; best = d; }
+      }
+      if (best) pillColor = `rgb(${best[0]},${best[1]},${best[2]})`;
+    } catch (e) { /* CORS — fallback color will be used */ }
+  };
+  probe.src = 's1.png';
+})();
+
+function showInputCover() {
+  const cover = document.getElementById('inputCover');
+  cover.style.background = pillColor || '#f6f1ff';
+  cover.classList.add('show');
+}
+
+const S3_MODULES = [
+  0.06, 0.10, 0.16, 0.30, 0.44, 0.50, 0.64, 0.78, 0.84, 1.00
+];
+
+function startFlow() {
+  document.getElementById('userInput').blur();
+  const mask = document.getElementById('s2mask');
+  mask.style.transition = 'none';
+  mask.style.top = '21%';
+  mask.style.opacity = '1';
+  requestAnimationFrame(() => {
+    mask.style.transition = 'top 0.45s ease, opacity 0.3s';
+  });
+  show('screen2');
+  const stages = [
+    { delay: 600,  top: '34%' },
+    { delay: 1700, top: '48%' },
+    { delay: 2800, top: '70%' },
+    { delay: 4100, top: '100%' }
+  ];
+  stages.forEach(s => {
+    timers.push(setTimeout(() => { mask.style.top = s.top; }, s.delay));
+  });
+  timers.push(setTimeout(goScreen3, 5400));
+}
+
+function goScreen3() {
+  show('screen3');
+  const mask = document.getElementById('s3mask');
+  mask.style.transition = 'none';
+  mask.style.top = '0px';
+  document.getElementById('screen3').scrollTop = 0;
+  requestAnimationFrame(() => { mask.style.transition = 'top 0.5s ease'; });
+
+  const img = document.getElementById('bg3');
+  const runReveal = () => {
+    const totalH = img.clientHeight;
+    if (!totalH) { img.addEventListener('load', runReveal, { once: true }); return; }
+    S3_MODULES.forEach((ratio, i) => {
+      timers.push(setTimeout(() => {
+        mask.style.top = (ratio * totalH) + 'px';
+      }, 400 + i * 600));
+    });
+  };
+  runReveal();
+}
+
+function resetDemo() {
+  clearTimers();
+  document.getElementById('userInput').value = '';
+  document.getElementById('inputCover').classList.remove('show');
+  show('screen1');
+}
+</script>
+
+</body>
+</html>
